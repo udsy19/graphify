@@ -23,6 +23,12 @@ _LANGUAGE_BUILTIN_GLOBALS: frozenset[str] = frozenset({
     "URL", "URLSearchParams", "FormData", "Blob", "File",
     "Headers", "Request", "Response", "AbortController", "AbortSignal",
     "TextEncoder", "TextDecoder", "console",
+    # Node.js globals + typed-array/binary types that show up as receiver types
+    # (`x: Buffer; x.slice()`); without them a user variable named `buffer`
+    # becomes a 34-edge god-node via the member-call resolver (bug 1).
+    "Buffer", "process", "global", "globalThis", "ArrayBuffer", "SharedArrayBuffer",
+    "Uint8Array", "Uint16Array", "Uint32Array", "Int8Array", "Int16Array",
+    "Int32Array", "Float32Array", "Float64Array", "DataView",
     # Python built-in callables
     "str", "int", "float", "bool", "list", "dict", "set", "tuple", "bytes",
     "len", "range", "enumerate", "zip", "map", "filter", "sum", "min", "max",
