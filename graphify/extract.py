@@ -983,22 +983,26 @@ def _import_swift(node, source: bytes, file_nid: str, stem: str, edges: list, st
     prunes every Swift import edge as a dangling/external reference (#1327).
     """
     modules: list[tuple[str, str]] = []
-    for child in node.children:
-        if child.type == "identifier":
-            raw = _read_text(child, source)
-            tgt_nid = _make_id(raw)
-            edges.append({
-                "source": file_nid,
-                "target": tgt_nid,
-                "relation": "imports",
-                "context": "import",
-                "confidence": "EXTRACTED",
-                "source_file": str_path,
-                "source_location": f"L{node.start_point[0] + 1}",
-                "weight": 1.0,
-            })
-            modules.append((tgt_nid, raw))
-            break
+    # A scoped import (`import struct A.B`, `import class Foo.Bar`) parses its
+    # kind keyword separately, so the identifier children are the dotted module
+    # path — the TOP component is the module (bug 2). A plain `import AppKit`
+    # yields a single identifier.
+    idents = [_read_text(c, source) for c in node.children if c.type == "identifier"]
+    if not idents:
+        return modules
+    module = idents[0]
+    tgt_nid = _make_id(module)
+    edges.append({
+        "source": file_nid,
+        "target": tgt_nid,
+        "relation": "imports",
+        "context": "import",
+        "confidence": "EXTRACTED",
+        "source_file": str_path,
+        "source_location": f"L{node.start_point[0] + 1}",
+        "weight": 1.0,
+    })
+    modules.append((tgt_nid, module))
     return modules
 
 

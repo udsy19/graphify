@@ -579,8 +579,35 @@ def build_from_json(extraction: dict, *, directed: bool = False, root: str | Pat
         if node.get("file_type") in (None, ""):
             node["file_type"] = "concept"
         ft = node.get("file_type", "")
-        if ft and ft not in {"code", "document", "paper", "image", "rationale", "concept"}:
+        if ft and ft not in {"code", "document", "paper", "image", "rationale", "concept", "config_key"}:
             node["file_type"] = _FILE_TYPE_SYNONYMS.get(ft, "concept")
+
+    # Label hygiene (bug 3d/6): normalize every display label so no malformed
+    # prose, truncated parenthetical, destructuring pattern, doubled space, or
+    # trailing comma survives — regardless of which extraction path produced it.
+    # `code` nodes are strict (a full sentence is never a code symbol → drop);
+    # doc/concept/rationale nodes are repaired (clean + truncate), never dropped
+    # for phrasing. A label that normalizes to empty (a `{a,b}` dump) is dropped.
+    from graphify.label_hygiene import normalize_label
+    _dropped_label_ids: set[str] = set()
+    _kept_nodes = []
+    for node in extraction.get("nodes", []):
+        if not isinstance(node, dict):
+            _kept_nodes.append(node)
+            continue
+        raw = node.get("label")
+        if not isinstance(raw, str) or not raw:
+            _kept_nodes.append(node)
+            continue
+        strict = node.get("file_type") == "code"
+        cleaned = normalize_label(raw, strict=strict)
+        if not cleaned:
+            _dropped_label_ids.add(node.get("id"))
+            continue
+        node["label"] = cleaned
+        _kept_nodes.append(node)
+    if _dropped_label_ids:
+        extraction["nodes"] = _kept_nodes  # edges to dropped nodes dangle → pruned
 
     # Canonicalize hyperedge member lists (#1561): producers sometimes key the
     # member list `members`/`node_ids` instead of `nodes`. Fold aliases onto

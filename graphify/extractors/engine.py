@@ -2320,6 +2320,14 @@ def _extract_generic(
         if nid in seen_ids:
             return nid
         nid = _make_id(name)
+        # Language builtins/stdlib types (String, Int32, Never, …) are referenced
+        # from nearly every file; a sourceless stub for them becomes a god-node.
+        # Skip node creation — the returned id dangles and build's dangling-edge
+        # prune drops the edge too (bug 3b). A real local definition already
+        # returned above. (Single-char filtering lives in the cross-file
+        # resolution index, not here — a genuine `@a` decorator IS a real node.)
+        if name.strip() in _LANGUAGE_BUILTIN_GLOBALS:
+            return nid
         if nid not in seen_ids:
             # The name isn't defined in this file, so this is a cross-file reference
             # (e.g. a `Thing` type annotation imported from another module). Emit a

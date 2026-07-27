@@ -91,11 +91,13 @@ def extract_json(path: Path) -> dict:
         "optionalDependencies", "bundleDependencies", "bundledDependencies",
     })
 
-    def add_node(nid: str, label: str, line: int, file_type: str = "code") -> None:
+    def add_node(nid: str, label: str, line: int, file_type: str = "code", **attrs) -> None:
         if nid and nid not in seen_ids:
             seen_ids.add(nid)
-            nodes.append({"id": nid, "label": label, "file_type": file_type,
-                          "source_file": str_path, "source_location": f"L{line}"})
+            node = {"id": nid, "label": label, "file_type": file_type,
+                    "source_file": str_path, "source_location": f"L{line}"}
+            node.update(attrs)
+            nodes.append(node)
 
     def add_edge(src: str, tgt: str, relation: str, line: int,
                  context: str | None = None) -> None:
@@ -128,8 +130,25 @@ def extract_json(path: Path) -> dict:
     def _val_node(pair_node):
         return pair_node.child_by_field_name("value")
 
+    def _ref_string(val, line: int, relation: str) -> None:
+        content = val.child_by_field_name("string_content")
+        ref = _read_text(content, source) if content else _read_text(val, source).strip('"\'')
+        if not ref:
+            return
+        ref_nid = _make_id("ref", ref)
+        if ref_nid:
+            add_node(ref_nid, ref, line, file_type="concept")
+            add_edge(file_nid, ref_nid, relation, line, context="import")
+
     def walk_object(obj_node, parent_nid: str, parent_key: str | None,
                     depth: int, pair_count: list) -> None:
+        # Config files collapse to ONE node per file plus a curated child set —
+        # never a node per key or per dependency (bug 3c). Per-key nodes
+        # ($schema, compilerOptions, baseUrl) and per-package nodes (React, Zod,
+        # Ws) fragmented the graph into hundreds of thin single-node communities.
+        # We keep only: (1) a single node per dependency block, packages as an
+        # attribute list; (2) real cross-config refs (extends / $ref) as edges
+        # from the FILE node.
         if depth > 6:
             return
         for child in obj_node.children:
@@ -139,64 +158,41 @@ def extract_json(path: Path) -> dict:
                 return
             pair_count[0] += 1
             key = _key_text(child)
-            if not key:
-                continue
-            # A key that normalizes to nothing (a JSONC `"//"` comment key, say)
-            # would collapse `_make_id(stem, key)` down to the bare file-stem id,
-            # which is absolute-path-derived and leaks the scan path (#1899). Such
-            # keys carry no graph signal, so drop them.
-            if not normalize_id(key):
-                continue
-            key_nid = _make_id(stem, *(([parent_key] if parent_key else []) + [key]))
-            if not key_nid:
+            if not key or not normalize_id(key):
                 continue
             line = child.start_point[0] + 1
-            add_node(key_nid, key, line)
-            add_edge(parent_nid, key_nid, "contains", line)
-
             val = _val_node(child)
             if val is None:
                 continue
 
-            if val.type == "object":
-                walk_object(val, key_nid, key, depth + 1, pair_count)
-
-            elif val.type == "array":
-                # For "extends" arrays (tsconfig, eslint): each string element.
-                # Prefix with "ref_" so external refs don't collide with real
-                # code/file node IDs that share the same collapsed _make_id (J-4).
-                for item in val.children:
-                    if item.type == "string":
-                        content = item.child_by_field_name("string_content")
-                        ref = _read_text(content, source) if content else _read_text(item, source).strip('"\'')
-                        if ref:
-                            ref_nid = _make_id("ref", ref)
-                            if ref_nid:
-                                add_node(ref_nid, ref, line, file_type="concept")
-                                add_edge(key_nid, ref_nid, "extends", line, context="import")
-
-            elif val.type == "string":
-                content = val.child_by_field_name("string_content")
-                val_text = _read_text(content, source) if content else _read_text(val, source).strip('"\'')
-
-                if key == "extends" and val_text:
-                    # Namespace external refs to avoid ID collision with file nodes (J-4)
-                    ref_nid = _make_id("ref", val_text)
-                    if ref_nid:
-                        add_node(ref_nid, val_text, line, file_type="concept")
-                        add_edge(file_nid, ref_nid, "extends", line, context="import")
-
-                elif key == "$ref" and val_text:
-                    # Namespace $ref values to prevent edge hijacking into code nodes (J-4)
-                    ref_nid = _make_id("ref", val_text)
-                    if ref_nid:
-                        add_edge(parent_nid, ref_nid, "references", line)
-
-                elif parent_key in _DEP_KEYS and val_text:
-                    dep_nid = _make_id(key)
+            # Dependency block → ONE node whose packages are an attribute list.
+            if key in _DEP_KEYS and val.type == "object":
+                pkgs = [k for p in val.children if p.type == "pair"
+                        for k in (_key_text(p),) if k]
+                if pkgs:
+                    dep_nid = _make_id(stem, key)
                     if dep_nid:
-                        add_node(dep_nid, key, line, file_type="concept")
-                        add_edge(key_nid, dep_nid, "imports", line, context="import")
+                        add_node(dep_nid, key, line, file_type="config_key", packages=pkgs[:200])
+                        add_edge(file_nid, dep_nid, "contains", line)
+                continue
+
+            # Cross-config references keep their edges (anchored on the file node).
+            if key == "extends":
+                if val.type == "string":
+                    _ref_string(val, line, "extends")
+                elif val.type == "array":
+                    for item in val.children:
+                        if item.type == "string":
+                            _ref_string(item, line, "extends")
+                continue
+            if key == "$ref" and val.type == "string":
+                _ref_string(val, line, "references")
+                continue
+
+            # Recurse into nested objects to find deeper deps/refs, but emit NO
+            # node for this key. The file node stays the single anchor.
+            if val.type == "object":
+                walk_object(val, file_nid, key, depth + 1, pair_count)
 
     # Entry: find root document → object
     doc = root

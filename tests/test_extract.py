@@ -2246,30 +2246,39 @@ def test_extract_bash_var_source_untracked_var_keeps_script_dir_guess(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_extract_json_top_level_keys():
+    # bug 3c: config collapses to one file node + dependency-block nodes; scalar
+    # keys (name/version/scripts/…) are NOT nodes.
     result = extract_json(FIXTURES / "sample.json")
     assert "error" not in result
     labels = {n["label"] for n in result["nodes"]}
-    assert "name" in labels
-    assert "version" in labels
-    assert "scripts" in labels
+    assert "sample.json" in labels
     assert "dependencies" in labels
+    assert "devDependencies" in labels
+    for key in ("name", "version", "scripts", "start", "build", "test"):
+        assert key not in labels, f"scalar config key {key!r} must not be a node"
 
 
-def test_extract_json_nested_contains():
+def test_extract_json_file_contains_dependency_blocks():
     result = extract_json(FIXTURES / "sample.json")
-    contains = [(e["source"], e["target"]) for e in result["edges"] if e["relation"] == "contains"]
-    assert any("scripts" in s and "build" in t for s, t in contains)
-    assert any("scripts" in s and "test" in t for s, t in contains)
-    assert any("dependencies" in s and "react" in t for s, t in contains)
+    dep_nodes = {n["label"]: n for n in result["nodes"]
+                 if n["label"] in ("dependencies", "devDependencies")}
+    contains = {(e["source"], e["target"]) for e in result["edges"] if e["relation"] == "contains"}
+    file_id = next(n["id"] for n in result["nodes"] if n["label"] == "sample.json")
+    for dep in dep_nodes.values():
+        assert (file_id, dep["id"]) in contains
 
 
-def test_extract_json_dependencies_become_imports():
+def test_extract_json_dependencies_are_package_attributes():
+    # bug 3c: dependency packages are an attribute list on ONE node, not a node
+    # (and an import edge) per package.
     result = extract_json(FIXTURES / "sample.json")
-    import_edges = [e for e in result["edges"] if e["relation"] == "imports"]
-    targets = {e["target"] for e in import_edges}
-    assert any("react" in t for t in targets)
-    assert any("axios" in t for t in targets)
-    assert any("typescript" in t for t in targets)
+    assert [e for e in result["edges"] if e["relation"] == "imports"] == []
+    for pkg in ("react", "axios", "typescript"):
+        assert pkg not in {n["label"] for n in result["nodes"]}
+    deps = {n["label"]: n for n in result["nodes"]
+            if n["label"] in ("dependencies", "devDependencies")}
+    assert set(deps["dependencies"]["packages"]) == {"react", "axios"}
+    assert set(deps["devDependencies"]["packages"]) == {"typescript"}
 
 
 def test_extract_json_extends_resolved():
@@ -2303,17 +2312,15 @@ def test_extract_json_import_and_extends_targets_are_real_nodes(tmp_path):
         if edge["source"] not in node_ids or edge["target"] not in node_ids
     ]
     assert dangling == []
-    assert {"left-pad", "bats", "./tsconfig.base.json"} <= {
-        node["label"] for node in combined["nodes"] if node["file_type"] == "concept"
-    }
+    # bug 3c: packages live as an attribute; only the extends target is a concept node
+    concept_labels = {n["label"] for n in combined["nodes"] if n["file_type"] == "concept"}
+    assert "./tsconfig.base.json" in concept_labels
+    assert not ({"left-pad", "bats"} & concept_labels)
+    pkgs = {p for n in combined["nodes"] for p in n.get("packages", [])}
+    assert {"left-pad", "bats"} <= pkgs
 
     extracted = extract([package_json, tsconfig], cache_root=tmp_path, parallel=False)
     graph = build_from_json(extracted, directed=True)
-    import_targets = {
-        graph.nodes[data["_tgt"]]["label"]
-        for _, _, data in graph.edges(data=True)
-        if data.get("relation") == "imports"
-    }
     extends_targets = {
         graph.nodes[data["_tgt"]]["label"]
         for _, _, data in graph.edges(data=True)
@@ -2324,7 +2331,6 @@ def test_extract_json_import_and_extends_targets_are_real_nodes(tmp_path):
         if data.get("relation") in {"imports", "extends"} and data["_src"] == data["_tgt"]
     ]
     assert self_loops == []
-    assert {"left-pad", "bats"} <= import_targets
     assert extends_targets == {"./tsconfig.base.json"}
 
 
@@ -2393,9 +2399,9 @@ def test_extract_json_config_by_key_probe(tmp_path):
     cfg = tmp_path / "weird-name.json"
     cfg.write_text(json.dumps({"dependencies": {"lodash": "^4"}}))
     result = extract_json(cfg)
-    import_edges = [e for e in result["edges"] if e["relation"] == "imports"]
-    assert any("lodash" in e["target"] for e in import_edges)
     assert "skipped" not in result
+    dep = next(n for n in result["nodes"] if n["label"] == "dependencies")
+    assert dep["packages"] == ["lodash"]
 
 
 def test_extract_bash_via_dispatch():

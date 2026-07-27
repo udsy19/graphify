@@ -48,6 +48,12 @@ _LANGUAGE_BUILTIN_GLOBALS: frozenset[str] = frozenset({
     "NSObject", "NSString", "NSError", "NSLock", "NSAttributedString",
     "DispatchQueue", "DispatchGroup", "OperationQueue", "RunLoop",
     "View", "Color", "Font",
+    # Swift bottom type `Never` appears as a return annotation across a codebase
+    # and would otherwise become a god-node stub (#bug3b). Only `Never` is added
+    # — framework names (Foundation/AppKit/…) arrive as real import nodes, and
+    # common words (Void/Any/Result/Combine) are legitimate user identifiers in
+    # other languages, so they must NOT be globally filtered.
+    "Never",
 })
 
 
