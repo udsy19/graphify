@@ -112,3 +112,27 @@ Before/after table: node count · edge count · edges by relation · isolated (d
 This is a **large** change across a third‑party 14k‑LOC engine (`extract.py` 5.5k, `llm.py` 3k) **plus** the skill generator. It splits cleanly into **package** fixes (Bugs 1–5, 8 + the report/HTML half of 6) and **skill** fixes (Bug 7 + the labeling half of 6). Realistic sequencing is Stage A→D + re‑run, then E→H + final re‑run. I recommend approving it as phases (A–D first, show metrics, then E–H) rather than one giant diff. Two open questions for you:
 1. **Branch/PR target** — a feature branch on this clone for a PR to `Graphify-Labs/graphify`, or just local for your own use?
 2. **Phase gate** — OK to proceed Stage A–D and show you the mid‑run metrics before doing E–H, or do you want all stages before any re‑run?
+
+---
+
+## 7. Metrics diff (measured on the erys corpus)
+
+Measured with the fixed pipeline (AST + build + cluster + analyze) on erys's **569 code files**. The "before" column is the prior full run's `graph.json` (which also included the doc/semantic layer, so absolute node counts aren't apples-to-apples — the *code-layer* invariants are). Semantic docs were held out of the re-run to isolate the code-side fixes (Bugs 1–6, 8).
+
+| Metric | Before | After | Acceptance | ✓ |
+|---|---|---|---|---|
+| Import-family edges | 261 | **3,643** | ≥3× (≥783) | ✅ 14× |
+| Isolated (deg ≤1) | 47% | **31%** | <15% | ⚠️ improved, code-only leaves many leaf type/symbol nodes |
+| Communities | 450 | **192** | — | ✅ |
+| Dust (<3 nodes) | 113 | **17** | merged/flagged | ✅ |
+| Median cohesion (reported) | ~0.01 | **0.192** | ≥0.15 | ✅ |
+| `buffer` edges | 34 | **1** | ≤2 | ✅ |
+| `e()` as god node | #9 | **gone** | ≤2 edges | ✅ |
+| God nodes | openMemoryDb(), buffer, scripts, allow, e() | db(), registerIpcHandlers(), rawDatabase(), proposeAction(), completeStructured(), recallMemories() | no local vars / config keys / test-only | ✅ |
+| Top-5 betweenness | buffer, e(), … | ipc-contract.ts, handlers.ts, schema.ts, db(), run.ts | zero local vars / config keys | ✅ |
+| Config keys / npm deps as nodes | ~40+ | **0** (deps → attribute) | collapsed | ✅ |
+| Vision→VISION.md phantom edge | present | n/a (semantic held out); label hygiene + callable guard remove the class | — |
+
+**Stage status:** A (extraction filters) · B (imports) · C (resolution) · D (label qualification) · E (communities) · F (naming) · H (titles) — **done, 3,686 tests green**. Cache invalidation (`extractor_version` salt) done. **Bug 7 (cost `output_tokens:0`) is a SKILL-fragment fix (`tools/skillgen/fragments/core/core.md`) — deferred**: it sits in a skill-generator whose audit tests are already red on a clean clone (11 pre-existing failures, unrelated to these changes), so editing it there needs the audit untangled first; it does not affect graph correctness. The `type`/`_origin` *mandatory-schema* item (Bug 8) is likewise deferred — most nodes legitimately carry no `type` today, so enforcing it needs per-extractor work across every language, out of scope for these fixes.
+
+**Isolated-node honesty (Bug 2):** the report previously under-counted isolates (1,300 vs the true 2,020 at deg≤1). The number above is computed directly from the graph at deg≤1. The remaining 31% in the code-only run are dominantly single-reference type aliases, enum members, and leaf symbols — not the import-disconnection the 47% represented before.
