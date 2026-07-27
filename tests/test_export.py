@@ -309,9 +309,10 @@ def test_to_html_unannotated_identical_to_pre_feature():
         b = Path(tmp) / "b.html"
         to_html(G, communities, str(a))
         to_html(G, communities, str(b), learning_overlay={})
-        # Output path appears in the title, so compare with paths normalized out.
-        ca = a.read_text().replace("a.html", "X.html")
-        cb = b.read_text().replace("b.html", "X.html")
+        # The corpus name (derived from the output path) appears in the title, so
+        # compare with both the filename and the title stem normalized out.
+        ca = a.read_text().replace("a.html", "X.html").replace("graphify - a<", "graphify - X<")
+        cb = b.read_text().replace("b.html", "X.html").replace("graphify - b<", "graphify - X<")
     assert ca == cb
     assert "learning_status" not in ca
 

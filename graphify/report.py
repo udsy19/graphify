@@ -2,6 +2,7 @@
 from __future__ import annotations
 import re
 from datetime import date
+from pathlib import Path
 import networkx as nx
 
 
@@ -116,8 +117,14 @@ def generate(
     inf_scores = [d.get("confidence_score", 0.5) for _, _, d in inf_edges]
     inf_avg = round(sum(inf_scores) / len(inf_scores), 2) if inf_scores else None
 
+    # Resolve the corpus arg (often the literal ".") to a readable project name
+    # (bug 8) — "Graph Report - erys" beats "Graph Report - .".
+    try:
+        _corpus_name = Path(str(root)).resolve().name or str(root)
+    except OSError:
+        _corpus_name = str(root)
     lines = [
-        f"# Graph Report - {root}  ({today})",
+        f"# Graph Report - {_corpus_name}  ({today})",
         "",
         "## Corpus Check",
     ]

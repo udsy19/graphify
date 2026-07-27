@@ -519,7 +519,15 @@ def to_html(
     edges_json = _js_safe(vis_edges)
     legend_json = _js_safe(legend_data)
     hyperedges_json = _js_safe(getattr(G, "graph", {}).get("hyperedges", []))
-    title = _html.escape(sanitize_label(str(output_path)))
+    # Title from the CORPUS name, not the output path (bug 8): graph.html lives at
+    # <corpus>/graphify-out/graph.html, so the grandparent dir names the project.
+    try:
+        from pathlib import Path as _P
+        _op = _P(str(output_path)).resolve()
+        _corpus = _op.parent.parent.name if _op.parent.name == "graphify-out" else _op.stem
+    except OSError:
+        _corpus = _P(str(output_path)).stem
+    title = _html.escape(sanitize_label(_corpus or str(output_path)))
     stats = f"{G.number_of_nodes()} nodes &middot; {G.number_of_edges()} edges &middot; {len(communities)} communities"
 
     html = f"""<!DOCTYPE html>
