@@ -136,3 +136,19 @@ Measured with the fixed pipeline (AST + build + cluster + analyze) on erys's **5
 **Stage status:** A (extraction filters) · B (imports) · C (resolution) · D (label qualification) · E (communities) · F (naming) · H (titles) — **done, 3,686 tests green**. Cache invalidation (`extractor_version` salt) done. **Bug 7 (cost `output_tokens:0`) is a SKILL-fragment fix (`tools/skillgen/fragments/core/core.md`) — deferred**: it sits in a skill-generator whose audit tests are already red on a clean clone (11 pre-existing failures, unrelated to these changes), so editing it there needs the audit untangled first; it does not affect graph correctness. The `type`/`_origin` *mandatory-schema* item (Bug 8) is likewise deferred — most nodes legitimately carry no `type` today, so enforcing it needs per-extractor work across every language, out of scope for these fixes.
 
 **Isolated-node honesty (Bug 2):** the report previously under-counted isolates (1,300 vs the true 2,020 at deg≤1). The number above is computed directly from the graph at deg≤1. The remaining 31% in the code-only run are dominantly single-reference type aliases, enum members, and leaf symbols — not the import-disconnection the 47% represented before.
+
+### 7.1 Composition of the remaining isolated nodes (code-only run)
+
+The ≤15% isolated target was written against the original **47%**, which was dominated by **import-disconnection** — files unlinked because `~main/*` imports dangled. That cause is fixed (import edges 261 → 3,643). The residual **31% (1,141 of 3,638)** on the code-only re-run is a different population, and it is *not* disconnection:
+
+| Category | Count | % of isolated |
+|---|---|---|
+| Test-scaffolding symbols | 417 | 37% |
+| Leaf types / interfaces / enums (referenced 0–1× cross-file) | 417 | 37% |
+| Single-use fields / vars / properties | 195 | 17% |
+| Single-use functions (entry points, string-registered IPC handlers) | 96 | 8% |
+| File nodes (0–1 contains) | 16 | 1% |
+
+- **Truly orphaned (degree == 0): 13 nodes (0.4%).** The other 1,128 are degree == 1 — connected by their `contains` edge; "isolated ≤1" is a loose metric that counts every single-use declaration.
+- Excluding test scaffolding, non-test isolated ≈ **24%**, effectively all leaf declarations that are low-degree in *any* code graph (a type used once, a helper called once).
+- **Caveat (honesty):** this run held out the semantic/doc layer (~330 nodes, 479 edges). A full run reconnects doc/concept nodes via the semantic pass; those aren't in this count. The <15% target is best judged on a full run (see §8), but the *disconnection* it was meant to catch is resolved.
