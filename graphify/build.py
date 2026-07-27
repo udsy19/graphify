@@ -280,6 +280,37 @@ def disambiguate_file_labels_in_nodes(nodes: "list") -> None:
         nodes[i]["label"] = new_label
 
 
+def _code_label_reassignments(items: "list[tuple]") -> dict:
+    """Given (key, label, source_file) triples, qualify the DISPLAY labels of
+    non-file code symbols whose label collides across 2+ files (bug 4:
+    ``freshDb()`` appeared 32× / ``info()`` 14×). Each colliding label gets a
+    short source hint — ``freshDb() (tests/unit/db.ts)`` — so the graph and report
+    never print the same bare label twice. Node ids/edges are never changed; the
+    hint is derived from source_file so it's idempotent across rebuilds."""
+    from collections import defaultdict
+    groups: dict[str, list[tuple]] = defaultdict(list)
+    for key, label, sf in items:
+        if not label or not sf or _is_file_node_label(str(label), str(sf)):
+            continue
+        groups[str(label)].append((key, str(sf)))
+    out: dict = {}
+    for label, members in groups.items():
+        distinct = {sf for _, sf in members}
+        if len(distinct) < 2:
+            continue  # unique — leave the bare label
+        for key, sf in members:
+            out[key] = f"{label} ({_shortest_unique_suffix(sf, distinct)})"
+    return out
+
+
+def _disambiguate_code_labels(G: "nx.Graph") -> None:
+    """Qualify colliding code-symbol display labels on a graph (bug 4). Ids/edges
+    unchanged; labels only. Idempotent (hint derives from source_file)."""
+    items = [(nid, a.get("label"), a.get("source_file")) for nid, a in G.nodes(data=True)]
+    for nid, new_label in _code_label_reassignments(items).items():
+        G.nodes[nid]["label"] = new_label
+
+
 def _infer_merge_root(graph_path: Path) -> str | None:
     """Best-effort scan root for relativizing paths in build_merge when the caller
     passes no ``root`` (#1571).
@@ -1040,6 +1071,9 @@ def build_from_json(extraction: dict, *, directed: bool = False, root: str | Pat
     # directory-qualified display label so lookup/discovery can disambiguate
     # them (#2032). Labels only — ids and edges are untouched.
     _disambiguate_file_node_labels(G)
+    # Same treatment for colliding code-symbol labels (freshDb()×32, info()×14):
+    # qualify each with a short source hint so no bare label is printed twice (bug 4).
+    _disambiguate_code_labels(G)
     return G
 
 
