@@ -138,6 +138,29 @@ def _read_tsconfig_aliases(tsconfig: Path, base_dir: Path, seen: set) -> dict[st
         if extended_path.exists():
             aliases.update(_read_tsconfig_aliases(extended_path, extended_path.parent, seen))
 
+    # Solution-style tsconfig (bug 2): the root config often declares NO paths of
+    # its own and only `references` the sub-project configs (tsconfig.node.json /
+    # tsconfig.web.json) where the aliases actually live. tsc uses references for
+    # build order, but for import resolution we merge the referenced configs'
+    # paths so a monorepo root still resolves its `~main/*`-style aliases. Own
+    # paths (below) override; the first reference wins on an alias conflict.
+    references = data.get("references")
+    if isinstance(references, list):
+        for ref in references:
+            if not isinstance(ref, dict):
+                continue
+            ref_path = ref.get("path")
+            if not isinstance(ref_path, str) or not ref_path:
+                continue
+            rp = (base_dir / ref_path).resolve()
+            if rp.is_dir():
+                rp = rp / "tsconfig.json"
+            elif not rp.suffix:
+                rp = rp.with_suffix(".json")
+            if rp.exists():
+                for a, t in _read_tsconfig_aliases(rp, rp.parent, seen).items():
+                    aliases.setdefault(a, t)
+
     # tsconfig `paths` are resolved relative to `baseUrl` (itself relative to
     # the tsconfig's directory), not the tsconfig directory directly. Honoring
     # baseUrl is required for the common monorepo / NestJS layout where

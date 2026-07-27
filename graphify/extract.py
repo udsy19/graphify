@@ -990,7 +990,11 @@ def _import_swift(node, source: bytes, file_nid: str, stem: str, edges: list, st
     idents = [_read_text(c, source) for c in node.children if c.type == "identifier"]
     if not idents:
         return modules
-    module = idents[0]
+    # A scoped import (`import struct MyModule.Widget`) arrives as one dotted
+    # identifier — bind the TOP module, not the whole `Module.Symbol` path (bug 2).
+    module = idents[0].split(".", 1)[0]
+    if not module:
+        return modules
     tgt_nid = _make_id(module)
     edges.append({
         "source": file_nid,
