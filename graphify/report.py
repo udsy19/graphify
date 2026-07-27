@@ -89,6 +89,22 @@ def generate(
     # JSON deserialization produces string keys; normalize to int so .get(cid) works.
     if community_labels:
         community_labels = {int(k) if isinstance(k, str) else k: v for k, v in community_labels.items()}
+        # Defensive hygiene for agent-supplied names (the orchestrating agent, not
+        # the package, writes community names in the skill flow): normalize each
+        # (strips "Slide Over)"-style mangling) and enforce global uniqueness so a
+        # bare label never prints twice (bug 6).
+        from graphify.label_hygiene import normalize_label
+        _seen: dict[str, int] = {}
+        _fixed: dict[int, str] = {}
+        for cid in sorted(community_labels):
+            name = normalize_label(str(community_labels[cid]), strict=False) or f"Community {cid}"
+            if name in _seen:
+                _seen[name] += 1
+                name = f"{name} ({_seen[name]})"
+            else:
+                _seen[name] = 1
+            _fixed[cid] = name
+        community_labels = _fixed
 
     confidences = [d.get("confidence", "EXTRACTED") for _, _, d in G.edges(data=True)]
     total = len(confidences) or 1

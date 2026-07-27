@@ -123,18 +123,37 @@ def label_communities_by_hub(
     Used as the default (no-backend) labeler; an LLM naming pass, when configured,
     overrides these with richer names.
     """
+    from pathlib import Path
+
+    from graphify.label_hygiene import normalize_label
+
     labels: dict[int, str] = {}
-    for cid, members in communities.items():
+    used: dict[str, int] = {}  # base name → count, for cross-community uniqueness
+    # Deterministic order so collision suffixes are stable run-to-run.
+    for cid, members in sorted(communities.items()):
         present = [n for n in members if n in G]
         if not present:
             labels[cid] = f"Community {cid}"
             continue
         # highest degree wins; ties broken by node id (ascending) for determinism
         hub = min(present, key=lambda n: (-G.degree(n), str(n)))
-        name = str(G.nodes[hub].get("label") or hub).strip()
+        # normalize_label strips the mangled parens/prose that made names like
+        # "Slide Over)" / "Email Backfill (Gmail Full" (bug 6).
+        name = normalize_label(str(G.nodes[hub].get("label") or hub), strict=False)
         if name.endswith("()"):
             name = name[:-2]
-        labels[cid] = name or f"Community {cid}"
+        name = name or f"Community {cid}"
+        # Cross-community uniqueness: a second "Server"/"Config"/"Index" gets a
+        # distinguishing hint (the hub's directory) so no two communities share a
+        # display name (bug 6).
+        if name in used:
+            used[name] += 1
+            sf = str(G.nodes[hub].get("source_file") or "")
+            hint = Path(sf).parent.name if sf else ""
+            name = f"{name} ({hint})" if hint else f"{name} {used[name]}"
+        else:
+            used[name] = 1
+        labels[cid] = name
     return labels
 
 
