@@ -25,12 +25,18 @@ from graphify.paths import GRAPHIFY_OUT as _GRAPHIFY_OUT
 # use. The semantic cache is deliberately NOT versioned — its entries are
 # produced by the LLM from file contents, and invalidating them on every
 # release would re-bill extraction for unchanged files.
+# Bump this salt whenever extraction/resolution SEMANTICS change (not just the
+# pip release), so the version-keyed AST cache invalidates and re-extracts
+# instead of replaying stale results that would mask the change (process req:
+# extractor_version). Independent of the release version so a local dev build or
+# a fix branch also invalidates.
+_EXTRACTOR_SALT = "resolution-extraction-fixes-1"
 try:
     from importlib.metadata import version as _pkg_version
 
-    _EXTRACTOR_VERSION = _pkg_version("graphifyy")
+    _EXTRACTOR_VERSION = f"{_pkg_version('graphifyy')}+{_EXTRACTOR_SALT}"
 except Exception:
-    _EXTRACTOR_VERSION = "unknown"
+    _EXTRACTOR_VERSION = _EXTRACTOR_SALT
 
 # Version dirs already swept this process — cleanup runs once per (base, version).
 _cleaned_ast_dirs: set[str] = set()
