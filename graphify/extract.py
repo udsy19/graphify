@@ -309,6 +309,22 @@ def _resolve_name(node, source: bytes, config: LanguageConfig) -> str | None:
 
 # ── Import handlers ───────────────────────────────────────────────────────────
 
+# Ultra-common bare callee names that collide across many files. Binding a
+# cross-file call to a same-named definition by name alone (with no import
+# evidence) turns these into phantom god-nodes (bug 1). Same-file resolution is
+# unaffected; only the corpus-wide bare-name match skips them.
+_COMMON_CALLEE_STOPWORDS: frozenset[str] = frozenset({
+    "cb", "fn", "cs", "el", "ev", "ex", "kv", "ok", "id",
+    "data", "result", "results", "value", "values", "handler", "callback",
+    "options", "opts", "config", "ctx", "context", "item", "items", "args",
+    "next", "done", "res", "req", "err", "error", "resolve", "reject",
+    "run", "exec", "execute", "log", "warn", "info", "debug", "trace",
+    "get", "set", "add", "remove", "update", "create", "delete", "find",
+    "init", "start", "stop", "close", "open", "send", "emit", "on", "off",
+    "map", "filter", "reduce", "each", "wrap", "parse", "format", "render",
+})
+
+
 def _import_python(node, source: bytes, file_nid: str, stem: str, edges: list, str_path: str, scope_stack: list[str] | None = None) -> None:
     t = node.type
     if t == "import_statement":
@@ -5195,11 +5211,23 @@ def extract(
     # file is real ONLY if the caller imported it. So a cross-file call from one
     # of these files with no import evidence is gated below (#1659).
     _JS_TS_CALL_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+    # Languages whose defs reliably carry the _callable marker (the shared
+    # tree-sitter engine), used by the direct-call callable guard so a data
+    # const/global is never a call target. Swift is excluded — its same-module
+    # call resolution is looser and better left permissive.
+    _ENGINE_CALL_SUFFIXES = _JS_TS_CALL_SUFFIXES + (".py", ".pyi")
     for rc in all_raw_calls:
         callee = rc.get("callee", "")
         if not callee:
             continue
         if callee in _LANGUAGE_BUILTIN_GLOBALS:
+            continue
+        # Single-character and ultra-common bare names (`e`, `x`, `cb`, `data`,
+        # `handler`, …) collide across dozens of files; binding them by name alone
+        # is what made `e()` a 20-edge god-node bridging 16 communities (bug 1).
+        # A local within-file call still resolves via the same-file resolver; this
+        # only blocks the CROSS-file bare-name match.
+        if len(callee) <= 1 or callee in _COMMON_CALLEE_STOPWORDS:
             continue
         # Skip member-call callees: obj.log() → "log" has no import evidence
         # and collides with any top-level function named "log" in the corpus.
@@ -5342,7 +5370,23 @@ def extract(
         # legitimately call across files without an explicit import. Scoped to
         # direct calls: the indirect_call path above is already conservative
         # (INFERRED, callable-target-gated) and independent of import evidence.
+        # JS/TS have no implicit cross-module scope, so an unimported cross-file
+        # call is a phantom (#1659). Python/C/Ruby keep the #1553 lenient
+        # single-candidate / proximity resolution (implicit same-package calls),
+        # so they are NOT hard-gated here — the callable guard below is their
+        # bare-name defense.
         if not has_import_evidence and str(rc.get("source_file", "")).endswith(_JS_TS_CALL_SUFFIXES):
+            continue
+        # A DIRECT call's target must be callable — never a data const / local
+        # variable (bug 1: a `const buffer = …` became a 34-edge god-node). Applied
+        # only for engine languages whose defs reliably carry the _callable marker;
+        # other extractors stay permissive to avoid regressions. Classes count
+        # (constructor call). A same-file call already resolved before this pass.
+        if (
+            tgt not in callable_nids
+            and tgt not in class_nids
+            and str(nid_to_source_file.get(tgt, "")).endswith(_ENGINE_CALL_SUFFIXES)
+        ):
             continue
         if tgt != caller and (caller, tgt) not in existing_pairs:
             existing_pairs.add((caller, tgt))
