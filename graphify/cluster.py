@@ -81,6 +81,34 @@ _MAX_COMMUNITY_FRACTION = 0.25   # communities larger than 25% of graph get spli
 _MIN_SPLIT_SIZE = 10             # only split if community has at least this many nodes
 _COHESION_SPLIT_THRESHOLD = 0.05 # re-split communities with cohesion below this
 _COHESION_SPLIT_MIN_SIZE = 50    # only cohesion-split if community has at least this many nodes
+_MIN_COMMUNITY_SIZE = 3          # communities smaller than this are merged into a neighbor (bug 5)
+
+
+def _merge_dust(G: nx.Graph, communities: list[list[str]]) -> list[list[str]]:
+    """Fold sub-`_MIN_COMMUNITY_SIZE` "dust" communities into the neighbor
+    community they share the most edges with (bug 5). Isolated dust with no
+    cross-community neighbor is left as-is (nothing to merge into). Processes
+    smallest first so a chain of tiny groups coalesces."""
+    node_to_ci = {n: i for i, nodes in enumerate(communities) for n in nodes}
+    alive: dict[int, list[str]] = {i: list(nodes) for i, nodes in enumerate(communities)}
+    for i in sorted(range(len(communities)), key=lambda i: len(communities[i])):
+        nodes = alive.get(i)
+        if nodes is None or len(nodes) >= _MIN_COMMUNITY_SIZE:
+            continue
+        votes: dict[int, int] = {}
+        for n in nodes:
+            for nb in G.neighbors(n):
+                j = node_to_ci.get(nb)
+                if j is not None and j != i and j in alive:
+                    votes[j] = votes.get(j, 0) + 1
+        if not votes:
+            continue  # isolated dust — no neighbor to merge into
+        best = min(votes, key=lambda c: (-votes[c], c))
+        alive[best].extend(nodes)
+        for n in nodes:
+            node_to_ci[n] = best
+        del alive[i]
+    return list(alive.values())
 
 
 def label_communities_by_hub(
@@ -226,6 +254,10 @@ def cluster(
             second_pass.append(nodes)
     final_communities = second_pass
 
+    # Fold dust communities (<3 nodes) into their strongest neighbor so the graph
+    # isn't fragmented into hundreds of unreportable singletons/pairs (bug 5).
+    final_communities = _merge_dust(G, final_communities)
+
     # Re-index by size descending. The tuple(sorted(nodes)) tiebreak makes this a
     # TOTAL order, so an identical grouping always gets identical community IDs.
     # Without it, the hundreds of equal-sized small communities are ordered by the
@@ -258,7 +290,10 @@ def cohesion_score(G: nx.Graph, community_nodes: list[str]) -> float:
     """Ratio of actual intra-community edges to maximum possible."""
     n = len(community_nodes)
     if n <= 1:
-        return 1.0
+        # A single node has no intra-community edges — that's zero cohesion, not
+        # perfect. Returning 1.0 let dust singletons masquerade as the most
+        # cohesive communities and escape every low-cohesion guard (bug 5).
+        return 0.0
     subgraph = G.subgraph(community_nodes)
     actual = subgraph.number_of_edges()
     possible = n * (n - 1) / 2

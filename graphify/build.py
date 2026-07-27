@@ -620,12 +620,18 @@ def build_from_json(extraction: dict, *, directed: bool = False, root: str | Pat
     # doc/concept/rationale nodes are repaired (clean + truncate), never dropped
     # for phrasing. A label that normalizes to empty (a `{a,b}` dump) is dropped.
     from graphify.label_hygiene import normalize_label
+    from graphify.paths import _is_test_path
     _dropped_label_ids: set[str] = set()
     _kept_nodes = []
     for node in extraction.get("nodes", []):
         if not isinstance(node, dict):
             _kept_nodes.append(node)
             continue
+        # Stamp is_test so god-nodes/questions and the viewer can exclude test
+        # scaffolding (bug 5). Cheap path check; harmless on nodes with no source.
+        sf = node.get("source_file")
+        if sf and _is_test_path(str(sf)):
+            node["is_test"] = True
         raw = node.get("label")
         if not isinstance(raw, str) or not raw:
             _kept_nodes.append(node)

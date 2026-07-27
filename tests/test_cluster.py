@@ -28,10 +28,12 @@ def test_cohesion_score_complete_graph():
     assert score == 1.0
 
 def test_cohesion_score_single_node():
+    # A lone node has no intra-community edges → zero cohesion, not perfect
+    # (bug 5: 1.0 let dust singletons escape every low-cohesion guard).
     G = nx.Graph()
     G.add_node("a")
     score = cohesion_score(G, ["a"])
-    assert score == 1.0
+    assert score == 0.0
 
 def test_cohesion_score_disconnected():
     G = nx.Graph()

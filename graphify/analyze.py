@@ -106,17 +106,35 @@ def _is_json_key_node(G: nx.Graph, node_id: str) -> bool:
     return label in _JSON_NOISE_LABELS
 
 
+def _is_test_node(G: nx.Graph, node_id: str) -> bool:
+    """Whether a node lives in test scaffolding (tests/, *.test.*, *.spec.*,
+    conftest). Such nodes (openMemoryDb(), freshDb()) mechanically outrank real
+    abstractions and drown the prod signal, so they're excluded from god-nodes
+    and suggested questions (bug 5)."""
+    attrs = G.nodes[node_id]
+    if attrs.get("is_test"):
+        return True
+    src = attrs.get("source_file")
+    if not src:
+        return False
+    from graphify.paths import _is_test_path
+    return _is_test_path(str(src))
+
+
 def god_nodes(G: nx.Graph, top_n: int = 10) -> list[dict]:
     """Return the top_n most-connected real entities - the core abstractions.
 
     File-level hub nodes are excluded: they accumulate import/contains edges
     mechanically and don't represent meaningful architectural abstractions.
+    Test scaffolding is excluded too (it dominates degree but isn't product).
     """
     degree = dict(G.degree())
     sorted_nodes = sorted(degree.items(), key=lambda x: x[1], reverse=True)
     result = []
     for node_id, deg in sorted_nodes:
         if _is_file_node(G, node_id) or _is_concept_node(G, node_id) or _is_json_key_node(G, node_id):
+            continue
+        if _is_test_node(G, node_id):
             continue
         if G.nodes[node_id].get("label", "") in _BUILTIN_NOISE_LABELS:
             continue
@@ -461,7 +479,8 @@ def suggest_questions(
         # Top bridge nodes that are NOT file-level hubs
         bridges = sorted(
             [(n, s) for n, s in betweenness.items()
-             if not _is_file_node(G, n) and not _is_concept_node(G, n) and s > 0],
+             if not _is_file_node(G, n) and not _is_concept_node(G, n)
+             and not _is_test_node(G, n) and s > 0],
             key=lambda x: x[1],
             reverse=True,
         )[:3]
@@ -482,7 +501,7 @@ def suggest_questions(
     # 3. God nodes with many INFERRED edges → verification questions
     degree = dict(G.degree())
     top_nodes = sorted(
-        [(n, d) for n, d in degree.items() if not _is_file_node(G, n)],
+        [(n, d) for n, d in degree.items() if not _is_file_node(G, n) and not _is_test_node(G, n)],
         key=lambda x: x[1],
         reverse=True,
     )[:5]
@@ -516,6 +535,7 @@ def suggest_questions(
         if G.degree(n) <= 1
         and not _is_file_node(G, n)
         and not _is_concept_node(G, n)
+        and not _is_test_node(G, n)
         and G.nodes[n].get("file_type") != "rationale"
     ]
     if isolated:
